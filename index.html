@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>AIChat</title>
+<style>
+  :root { --ink:#1f2430; --soft:#5b6472; --line:#dfe3ea; --bg:#f6f7f9; --card:#fff; --accent:#1f6f4a; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font-family: "Segoe UI", Arial, sans-serif; color:var(--ink); background:var(--bg); }
+
+  /* Sign in */
+  .box { max-width:420px; margin:9vh auto 0; padding:28px 26px; background:var(--card); border:1px solid var(--line); border-radius:14px; }
+  .box h1 { font-size:22px; margin:0 0 6px; }
+  .box .lead { color:var(--soft); margin:0 0 18px; font-size:15px; line-height:1.45; }
+  .box label { display:block; font-size:14px; font-weight:600; margin-bottom:14px; }
+  .box input { display:block; width:100%; margin-top:6px; padding:12px; font-size:16px; border:1px solid var(--line); border-radius:8px; }
+  .box .primary { width:100%; padding:13px; font-size:16px; font-weight:600; color:#fff; background:var(--accent); border-color:var(--accent); }
+  .box .primary:disabled { opacity:.6; cursor:default; }
+  .box .msg { min-height:22px; margin:14px 0 4px; font-size:15px; line-height:1.45; }
+  .box .msg.bad { color:#b42318; } .box .msg.good { color:var(--accent); }
+  .box .links { display:flex; flex-direction:column; gap:4px; align-items:flex-start; margin-top:8px; }
+  button.link { border:0; background:none; padding:6px 0; color:var(--accent); font-size:15px; text-decoration:underline; }
+  @media (max-width: 480px) { .box { margin:4vh 14px 0; } }
+
+  /* The library */
+  header { padding:14px 20px; background:var(--card); border-bottom:1px solid var(--line); display:flex; gap:12px; flex-wrap:wrap; align-items:center; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:18px; margin:0 12px 0 0; }
+  input[type=search] { flex:1 1 280px; padding:10px 12px; font-size:16px; border:1px solid var(--line); border-radius:8px; }
+  select, button { padding:9px 10px; font-size:14px; border:1px solid var(--line); border-radius:8px; background:#fff; cursor:pointer; color:var(--ink); }
+  label.chk { font-size:14px; display:flex; gap:6px; align-items:center; }
+  #app { display:flex; flex-direction:column; height:100vh; height:100dvh; }
+  main { display:grid; grid-template-columns: minmax(320px, 440px) 1fr; flex:1; min-height:0; }
+  #list { overflow:auto; border-right:1px solid var(--line); background:var(--card); }
+  #count { padding:10px 16px; font-size:13px; color:var(--soft); border-bottom:1px solid var(--line); }
+  .row { padding:11px 16px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .row:hover, .row.on { background:#eef5f1; }
+  .row .t { font-weight:600; font-size:15px; }
+  .row .m { font-size:12px; color:var(--soft); margin-top:3px; }
+  .row .sn { font-size:13px; color:var(--soft); margin-top:5px; }
+  mark { background:#fde68a; padding:0 1px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; border:1px solid var(--line); margin-right:5px; }
+  .tag.todo { color:var(--warn); border-color:#f3d9b5; background:#fff8ee; }
+  .tag.done { color:var(--accent); border-color:#bfe0cf; background:#eef8f2; }
+  #detail { overflow:auto; padding:24px 34px 80px; }
+  #detail h1 { font-size:24px; margin:0 0 6px; }
+  #detail .meta { color:var(--soft); font-size:14px; margin-bottom:14px; }
+  #detail .bar { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0 18px; align-items:center; }
+  #detail textarea { width:100%; min-height:70px; padding:10px; font:inherit; border:1px solid var(--line); border-radius:8px; }
+  .doc { max-width: 820px; line-height:1.55; font-size:16px; }
+  .doc h2 { font-size:20px; margin-top:26px; } .doc h3 { font-size:17px; margin-top:20px; } .doc h4 { font-size:15px; }
+  .doc pre { background:#f1f3f6; border:1px solid var(--line); border-radius:8px; padding:12px; white-space:pre-wrap; word-break:break-word; font-size:14px; position:relative; }
+  .doc pre button { position:absolute; top:6px; right:6px; font-size:12px; padding:4px 8px; }
+  .doc blockquote { border-left:3px solid var(--line); margin:10px 0; padding:2px 14px; color:var(--soft); }
+  .doc a { word-break:break-word; }
+  .empty { color:var(--soft); padding:40px; }
+  #toTop { position:fixed; right:14px; bottom:14px; z-index:6; padding:12px 16px; font-size:15px; font-weight:600; color:#fff; background:var(--accent); border-color:var(--accent); box-shadow:0 2px 10px rgba(0,0,0,.25); }
+  @media (max-width: 800px) {
+    #app { display:block; height:auto; }
+    header { position:static; padding:10px 12px; gap:8px; }
+    header h1 { flex:1 1 100%; font-size:17px; margin:0; }
+    input[type=search] { flex:1 1 100%; }
+    header select { flex:1 1 40%; min-width:0; }
+    header button { font-size:14px; padding:8px 9px; }
+    label.chk { flex:1 1 auto; }
+    main { grid-template-columns: 1fr; }
+    #list { max-height:48vh; border-right:0; border-bottom:1px solid var(--line); }
+    #detail { padding:20px 16px 90px; }
+    select, textarea { font-size:16px; }
+    #detail button { font-size:15px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="gate" hidden>
+  <form id="gateForm" class="box">
+    <h1>AIChat</h1>
+    <p id="lead" class="lead"></p>
+    <label id="emailWrap">Email
+      <input id="email" type="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false">
+    </label>
+    <label id="passWrap"><span id="passLabel">Password</span>
+      <input id="password" type="password" autocomplete="current-password">
+    </label>
+    <button id="go" class="primary" type="submit">Sign in</button>
+    <p id="msg" class="msg" role="status" aria-live="polite"></p>
+    <div class="links">
+      <button type="button" class="link" id="toCreate">First time here? Create my password</button>
+      <button type="button" class="link" id="toForgot">I forgot my password</button>
+      <button type="button" class="link" id="toSignin">Back to sign in</button>
+    </div>
+  </form>
+</div>
+
+<div id="wait" class="box" hidden>
+  <h1>AIChat</h1>
+  <p id="waitMsg" class="lead">Opening your library…</p>
+  <button id="retry" class="primary" type="button" hidden>Try again</button>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <h1>AIChat</h1>
+    <input id="q" type="search" placeholder="Search every lesson, page, snippet and transcript">
+    <select id="course"></select>
+    <select id="section"></select>
+    <label class="chk"><input type="checkbox" id="todo"> Not finished only</label>
+    <button id="export" title="Your checkmarks and notes save by themselves in this browser. This button also saves a spare copy to a file.">Back up my notes</button>
+    <button id="signout" title="Signs you out on this device and removes the downloaded library from it. Your checkmarks and notes stay.">Sign out</button>
+  </header>
+  <main>
+    <div id="list"><div id="count"></div><div id="rows"></div></div>
+    <div id="detail"><div class="empty">Pick something on the left, or type in the search box.</div></div>
+  </main>
+  <button id="toTop" type="button" hidden>Back to the list</button>
+</div>
+
+<script>
+/* ---------- Where the library lives ----------
+   The address and key below are the public ones for the sign-in service.
+   They open nothing by themselves. The library only downloads after sign-in. */
+const CFG = { url: "https://edlncquruxqklkwaghsp.supabase.co", key: "sb_publishable_AnfGyoOKt4TYpTRUI5OADg_HF7KVxZO", bucket: "library" };
+if (["localhost", "127.0.0.1"].includes(location.hostname)) { CFG.url = location.origin; CFG.key = "local-test"; } // testing on this computer only
+
+const HERE = location.origin + location.pathname;
+const SKEY = "rosie-library-session-v1";
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+/* ---------- Sign-in plumbing ---------- */
+let session = null; try { session = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) {}
+const keep = s => { session = s; if (s) localStorage.setItem(SKEY, JSON.stringify(s)); else localStorage.removeItem(SKEY); };
+const toSession = d => ({ access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at || Math.floor(Date.now() / 1000) + (d.expires_in || 3600) });
+
+async function call(path, { method = "GET", body, auth = false, raw = false } = {}) {
+  const headers = { apikey: CFG.key };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (auth) headers.Authorization = "Bearer " + (await token());
+  const res = await fetch(CFG.url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (raw) return res;
+  let data = null; try { data = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    const err = new Error((data && (data.msg || data.message || data.error_description || data.error)) || ("Error " + res.status));
+    err.status = res.status; err.code = data && (data.error_code || data.code); throw err;
+  }
+  return data;
+}
+
+let refreshing = null;
+async function token() {
+  if (!session || !session.access_token) { const e = new Error("Not signed in"); e.signedOut = true; throw e; }
+  if (session.expires_at - Date.now() / 1000 < 60) {
+    if (!refreshing) refreshing = (async () => {
+      try { keep(toSession(await call("/auth/v1/token?grant_type=refresh_token", { method: "POST", body: { refresh_token: session.refresh_token } }))); }
+      catch (e) { if (e.status) e.signedOut = true; throw e; }
+      finally { refreshing = null; }
+    })();
+    await refreshing;
+  }
+  return session.access_token;
+}
+
+function kv(op, key, val) {
+  return new Promise((ok, no) => {
+    const open = indexedDB.open("rosie-library", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("kv");
+    open.onerror = () => no(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction("kv", op === "get" ? "readonly" : "readwrite"), st = tx.objectStore("kv");
+      const rq = op === "get" ? st.get(key) : op === "put" ? st.put(val, key) : st.delete(key);
+      tx.oncomplete = () => { db.close(); ok(rq.result); };
+      tx.onerror = tx.onabort = () => { db.close(); no(tx.error); };
+    };
+  });
+}
+
+async function getFile(name, again) {
+  const res = await call("/storage/v1/object/authenticated/" + CFG.bucket + "/" + name, { auth: true, raw: true });
+  if (res.ok) return res;
+  let why = ""; try { const j = await res.json(); why = [j.statusCode, j.error, j.message].join(" "); } catch (e) {}
+  // The sign-in may only be stale. Renew it once and try again before deciding this login has no access.
+  if (!again && (res.status === 401 || /jwt|token|unauthor/i.test(why))) { session.expires_at = 0; return getFile(name, true); }
+  const e = new Error("The library did not open (" + res.status + ")"); e.status = res.status;
+  if ([400, 401, 403, 404].includes(res.status)) e.noAccess = true;
+  throw e;
+}
+
+async function loadLibrary() {
+  let cached = null; try { cached = await kv("get", "lib"); } catch (e) {}
+  let ver;
+  try { ver = await (await getFile("version.json")).json(); }
+  catch (e) {
+    if (e.signedOut || e.noAccess) { try { await kv("delete", "lib"); } catch (x) {} throw e; }
+    if (cached) return JSON.parse(cached.text);   // no connection: open the copy saved on this device
+    throw e;
+  }
+  if (cached && cached.stamp === ver.stamp) return JSON.parse(cached.text);
+  waitSay("Downloading your library. This takes a moment the first time.");
+  let text;
+  if (ver.gz && "DecompressionStream" in window) text = await new Response((await getFile(ver.gz)).body.pipeThrough(new DecompressionStream("gzip"))).text();
+  else text = await (await getFile(ver.file)).text();
+  const lib = JSON.parse(text);
+  try { await kv("put", "lib", { stamp: ver.stamp, text }); } catch (e) {}
+  return lib;
+}
+
+async function signOut(reload) {
+  try { if (session) await call("/auth/v1/logout", { method: "POST", auth: true, raw: true }); } catch (e) {}
+  keep(null); try { await kv("delete", "lib"); } catch (e) {}
+  if (reload) location.reload();
+}
+
+/* ---------- Sign-in screen ---------- */
+const MODES = {
+  signin:  { lead: "Sign in to open your library.", go: "Sign in", email: true, pass: true, passLabel: "Password", ac: "current-password" },
+  create:  { lead: "First time here. Type your email and choose a password of at least 8 characters.", go: "Create my login", email: true, pass: true, passLabel: "Choose a password", ac: "new-password" },
+  forgot:  { lead: "Type your email. You will get a link to choose a new password.", go: "Email me the link", email: true, pass: false },
+  newpass: { lead: "Choose your new password. Use at least 8 characters.", go: "Save my new password", email: false, pass: true, passLabel: "New password", ac: "new-password" }
+};
+let mode = "signin";
+function say(text, kind) { const el = $("msg"); el.textContent = text || ""; el.className = "msg" + (kind ? " " + kind : ""); }
+function waitSay(text, canRetry) { $("waitMsg").textContent = text; $("retry").hidden = !canRetry; }
+function setMode(m, text, kind) {
+  mode = m; const M = MODES[m];
+  $("lead").textContent = M.lead; $("go").textContent = M.go; $("go").disabled = false;
+  $("emailWrap").hidden = !M.email; $("passWrap").hidden = !M.pass;
+  if (M.pass) { $("passLabel").textContent = M.passLabel; $("password").autocomplete = M.ac; }
+  $("password").value = "";
+  $("toCreate").hidden = m !== "signin"; $("toForgot").hidden = m !== "signin"; $("toSignin").hidden = m === "signin" || m === "newpass";
+  say(text, kind);
+  $("wait").hidden = true; $("app").hidden = true; $("gate").hidden = false;
+}
+function plain(e) {
+  if (e instanceof TypeError) return "No connection. Check your internet and try again.";
+  const t = ((e.code || "") + " " + (e.message || "")).toLowerCase();
+  if (e.status === 429 || t.includes("rate limit")) return "Too many tries. Wait a minute and try again.";
+  if (t.includes("invalid_credentials") || t.includes("invalid login")) return "That email or password did not match.";
+  if (t.includes("not confirmed")) return "Your email is not confirmed yet. Open the email with the subject \"Confirm Your Signup\" and click the link in it first.";
+  if (t.includes("weak_password") || t.includes("password should")) return "That password is too short or too simple. Use at least 8 characters.";
+  if (t.includes("already registered") || t.includes("user_already_exists")) return "That email already has a login. Go back and sign in.";
+  if (t.includes("signup") && t.includes("disabled")) return "New logins are turned off for this library.";
+  return "That did not work. " + (e.message || "Try again.");
+}
+
+$("toCreate").onclick = () => setMode("create");
+$("toForgot").onclick = () => setMode("forgot");
+$("toSignin").onclick = () => setMode("signin");
+$("retry").onclick = () => openLibrary();
+$("gateForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const email = $("email").value.trim(), password = $("password").value, was = mode;
+  if (MODES[was].email && !email) return say("Type your email first.", "bad");
+  if (was === "signin" && !password) return say("Type your password first.", "bad");
+  if ((was === "create" || was === "newpass") && password.length < 8) return say("Use at least 8 characters.", "bad");
+  $("go").disabled = true; say("One moment…");
+  try {
+    if (was === "signin") {
+      keep(toSession(await call("/auth/v1/token?grant_type=password", { method: "POST", body: { email, password } })));
+      return openLibrary();
+    }
+    if (was === "create") {
+      const d = await call("/auth/v1/signup?redirect_to=" + encodeURIComponent(HERE), { method: "POST", body: { email, password } });
+      if (d && d.access_token) { keep(toSession(d)); return openLibrary(); }
+      return setMode("signin", "Check your email. Open the message with the subject \"Confirm Your Signup\" and click the link in it. It brings you back here.", "good");
+    }
+    if (was === "forgot") {
+      await call("/auth/v1/recover?redirect_to=" + encodeURIComponent(HERE), { method: "POST", body: { email } });
+      return setMode("signin", "Check your email for a link to choose a new password.", "good");
+    }
+    if (was === "newpass") {
+      await call("/auth/v1/user", { method: "PUT", auth: true, body: { password } });
+      return openLibrary();
+    }
+  } catch (e) {
+    if (e.signedOut) { keep(null); return setMode("signin", "That link is too old. Ask for a new one below.", "bad"); }
+    say(plain(e), "bad"); $("go").disabled = false;
+  }
+};
+
+async function openLibrary() {
+  $("gate").hidden = true; $("app").hidden = true; $("wait").hidden = false; waitSay("Opening your library…");
+  let lib;
+  try { lib = await loadLibrary(); }
+  catch (e) {
+    if (e.noAccess) { await signOut(false); return setMode("signin", "This login does not have access to the library.", "bad"); }
+    if (e.signedOut) { keep(null); return setMode("signin", "Please sign in again."); }
+    return waitSay(e instanceof TypeError ? "No connection, and the library is not saved on this device yet. Connect to the internet, then try again." : "The library did not open. " + (e.message || ""), true);
+  }
+  $("wait").hidden = true; $("app").hidden = false;
+  startApp((lib && lib.items) || []);
+}
+
+/* ---------- The library itself ---------- */
+let started = false;
+function startApp(items) {
+  if (started) return; started = true;
+  items.forEach(i => { i.lx = (i.t + "\n" + i.x).toLowerCase(); });
+  const KEY = "rosie-library-marks-v1";
+  let marks = {}; try { marks = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  const saveMarks = () => localStorage.setItem(KEY, JSON.stringify(marks));
+  const isDone = i => (marks[i.id] && marks[i.id].done !== undefined) ? marks[i.id].done : i.d === true;
+  const narrow = () => window.matchMedia("(max-width: 800px)").matches;
+
+  function fillSelect(el, values, all) { el.innerHTML = "<option value=''>" + all + "</option>" + values.map(v => "<option>" + esc(v) + "</option>").join(""); }
+  fillSelect($("course"), [...new Set(items.map(i => i.c))].sort(), "All courses");
+  function fillSections() { const c = $("course").value; fillSelect($("section"), [...new Set(items.filter(i => !c || i.c === c).map(i => i.s))].sort((a,b)=>a.localeCompare(b, undefined, {numeric:true})), "All sections"); }
+  fillSections();
+
+  function snippet(i, q) { if (!q) return ""; const at = i.lx.indexOf(q); if (at < 0) return ""; const src = i.t + "\n" + i.x; const a = Math.max(0, at - 70), b = Math.min(src.length, at + q.length + 110);
+    return (a ? "…" : "") + esc(src.slice(a, at)) + "<mark>" + esc(src.slice(at, at + q.length)) + "</mark>" + esc(src.slice(at + q.length, b)).replace(/\n/g, " ") + "…"; }
+
+  let current = null;
+  function render() {
+    const q = $("q").value.trim().toLowerCase(), c = $("course").value, s = $("section").value, todo = $("todo").checked;
+    let res = items.filter(i => (!c || i.c === c) && (!s || i.s === s) && (!todo || (i.k !== "file" && !isDone(i))) && (!q || i.lx.includes(q)));
+    if (q) res.sort((a, b) => (b.t.toLowerCase().includes(q) - a.t.toLowerCase().includes(q)));
+    else res.sort((a, b) => a.c.localeCompare(b.c) || a.s.localeCompare(b.s, undefined, {numeric:true}) || a.o - b.o);
+    const finished = items.filter(i => i.k !== "file" && isDone(i)).length, total = items.filter(i => i.k !== "file").length;
+    $("count").textContent = res.length + " shown of " + items.length + " · " + finished + " of " + total + " lessons and pages finished · your checkmarks and notes save by themselves on this device";
+    $("rows").innerHTML = res.slice(0, 400).map(i => "<div class='row" + (current === i.id ? " on" : "") + "' data-id='" + i.id + "'><div class='t'>" + esc(i.t) + "</div><div class='m'>" +
+      (i.k === "file" ? "" : "<span class='tag " + (isDone(i) ? "done'>finished" : "todo'>not finished") + "</span>") +
+      (marks[i.id] && marks[i.id].call ? "<span class='tag'>" + esc(marks[i.id].call) + "</span>" : "") + esc(i.c) + " · " + esc(i.s.replace(/^\d+ /, "")) + (i.v ? " · " + esc(i.v) : "") + "</div>" +
+      (q ? "<div class='sn'>" + snippet(i, q) + "</div>" : "") + "</div>").join("") + (res.length > 400 ? "<div class='empty'>Showing the first 400. Narrow the search to see the rest.</div>" : "");
+  }
+
+  function md(text) {
+    const out = []; let inCode = false, code = [], list = null;
+    const inline = s => esc(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => "<a href='" + u.replace(/'/g, "%27") + "' target='_blank' rel='noopener'>" + t + "</a>")
+      .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (m, p, u) => p + "<a href='" + u + "' target='_blank' rel='noopener'>" + u + "</a>");
+    const closeList = () => { if (list) { out.push("</" + list + ">"); list = null; } };
+    for (const line of text.replace(/\r/g, "").split("\n")) {
+      if (line.trim().startsWith("```")) { if (inCode) { out.push("<pre><button class='copy'>Copy</button>" + esc(code.join("\n")) + "</pre>"); code = []; inCode = false; } else { closeList(); inCode = true; } continue; }
+      if (inCode) { code.push(line); continue; }
+      let m;
+      if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { closeList(); const n = Math.min(4, m[1].length + 1); out.push("<h" + n + ">" + inline(m[2]) + "</h" + n + ">"); }
+      else if ((m = line.match(/^\s*[-*]\s+(.*)$/))) { if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; } out.push("<li>" + inline(m[1]) + "</li>"); }
+      else if ((m = line.match(/^\s*\d+\.\s+(.*)$/))) { if (list !== "ol") { closeList(); out.push("<ol>"); list = "ol"; } out.push("<li>" + inline(m[1]) + "</li>"); }
+      else if ((m = line.match(/^>\s?(.*)$/))) { closeList(); out.push("<blockquote>" + inline(m[1]) + "</blockquote>"); }
+      else if (!line.trim()) { closeList(); }
+      else { closeList(); out.push("<p>" + inline(line) + "</p>"); }
+    }
+    if (inCode) out.push("<pre>" + esc(code.join("\n")) + "</pre>"); closeList();
+    return out.join("\n");
+  }
+
+  function show(id, jump) {
+    const i = items.find(x => x.id === id); if (!i) return; current = id; const mk = marks[id] || {};
+    const calls = ["", "adopted", "testing", "parked", "not for me"];
+    $("detail").innerHTML = "<h1>" + esc(i.t) + "</h1><div class='meta'>" + esc(i.c) + " · " + esc(i.s.replace(/^\d+ /, "")) + (i.v ? " · " + esc(i.v) : "") + (i.w ? " · " + i.w.toLocaleString() + " words" : "") + "</div>" +
+      "<div class='bar'>" + (i.k === "file" ? "" : "<button id='doneBtn'>" + (isDone(i) ? "Mark not finished" : "Mark finished") + "</button>") +
+      "<select id='call'>" + calls.map(c => "<option value='" + c + "'" + (mk.call === c ? " selected" : "") + ">" + (c || "My call…") + "</option>").join("") + "</select>" +
+      (i.u ? "<a href='" + i.u + "' target='_blank' rel='noopener'><button>Open the original lesson</button></a>" : "") + "</div>" +
+      "<textarea id='note' placeholder='My notes and actions for my departments'>" + esc(mk.note || "") + "</textarea>" +
+      "<div class='doc'>" + (i.x ? md(i.x) : "<p class='empty'>This is a saved file. It opens from the copy of AIChat on your laptop.</p>") + "</div>";
+    $("detail").scrollTop = 0;
+    const set = (k, v) => { marks[id] = Object.assign({}, marks[id], {[k]: v}); saveMarks(); render(); };
+    if ($("doneBtn")) $("doneBtn").onclick = () => { set("done", !isDone(i)); show(id, false); };
+    $("call").onchange = e => set("call", e.target.value);
+    $("note").oninput = e => { marks[id] = Object.assign({}, marks[id], {note: e.target.value}); saveMarks(); };
+    render();
+    if (narrow() && jump !== false) { $("detail").scrollIntoView({ block: "start" }); syncTop(); }
+  }
+  // On a phone the lesson opens under the list. This button takes you back up to the list.
+  function syncTop() { $("toTop").hidden = !(narrow() && window.scrollY > 250); }
+  window.addEventListener("scroll", syncTop, { passive: true });
+
+  document.addEventListener("click", e => {
+    const row = e.target.closest(".row"); if (row) show(row.dataset.id);
+    if (e.target.classList.contains("copy")) { const pre = e.target.parentElement; navigator.clipboard.writeText(pre.innerText.replace(/^Copy\n?/, "")); e.target.textContent = "Copied"; setTimeout(() => e.target.textContent = "Copy", 1200); }
+  });
+  let timer; $("q").oninput = () => { clearTimeout(timer); timer = setTimeout(render, 150); };
+  $("course").onchange = () => { fillSections(); render(); }; $("section").onchange = render; $("todo").onchange = render;
+  $("export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(marks, null, 2)], {type: "application/json"})); a.download = "my-library-marks.json"; a.click(); };
+  $("signout").onclick = () => signOut(true);
+  $("toTop").onclick = () => { window.scrollTo(0, 0); syncTop(); };
+  render();
+}
+
+/* ---------- Start ---------- */
+(function start() {
+  const hash = location.hash.length > 1 ? new URLSearchParams(location.hash.slice(1)) : null;
+  const query = new URLSearchParams(location.search);
+  const cameFromEmail = (hash && (hash.get("access_token") || hash.get("error") || hash.get("error_description"))) || query.get("error") || query.get("error_description");
+  if (cameFromEmail) {
+    history.replaceState(null, "", HERE);
+    if (hash && hash.get("access_token")) {
+      keep({ access_token: hash.get("access_token"), refresh_token: hash.get("refresh_token"), expires_at: Number(hash.get("expires_at")) || Math.floor(Date.now() / 1000) + (Number(hash.get("expires_in")) || 3600) });
+      if (hash.get("type") === "recovery") return setMode("newpass");
+      return openLibrary();
+    }
+    return setMode("signin", "That link did not work or is too old. Ask for a new one below.", "bad");
+  }
+  if (session && session.refresh_token) return openLibrary();
+  setMode("signin");
+})();
+</script>
+</body>
+</html>
