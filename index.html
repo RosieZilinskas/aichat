@@ -57,6 +57,22 @@
   .doc blockquote { border-left:3px solid var(--line); margin:10px 0; padding:2px 14px; color:var(--soft); }
   .doc a { word-break:break-word; }
   .empty { color:var(--soft); padding:40px; }
+
+  /* Ask AIChat */
+  #ask { background:var(--card); border-bottom:1px solid var(--line); padding:12px 20px 14px; }
+  #ask label { display:block; font-weight:700; font-size:15px; margin-bottom:6px; }
+  .askRow { display:flex; gap:10px; align-items:stretch; }
+  #askBox { flex:1; min-height:54px; padding:10px 12px; font:inherit; font-size:16px; border:1px solid var(--line); border-radius:8px; resize:vertical; }
+  #askGo { padding:0 24px; font-size:16px; font-weight:600; color:#fff; background:var(--accent); border-color:var(--accent); }
+  #askGo:disabled { opacity:.6; cursor:default; }
+  #answer { margin-top:12px; max-height:56vh; overflow:auto; border:1px solid var(--line); border-radius:10px; padding:14px 18px; background:#fbfcfd; }
+  #askStatus { margin:0 0 6px; color:var(--soft); font-size:14px; min-height:20px; }
+  #askStatus.bad { color:#b42318; font-size:15px; }
+  #answerDoc { max-width:860px; }
+  #answerSrc h3 { font-size:14px; margin:18px 0 6px; }
+  #answerSrc button { display:block; width:100%; max-width:860px; text-align:left; margin:0 0 6px; white-space:normal; line-height:1.35; }
+  #answerSrc button small { display:block; color:var(--soft); font-size:12px; }
+  #answerBar { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
   #toTop { position:fixed; right:14px; bottom:14px; z-index:6; padding:12px 16px; font-size:15px; font-weight:600; color:#fff; background:var(--accent); border-color:var(--accent); box-shadow:0 2px 10px rgba(0,0,0,.25); }
   @media (max-width: 800px) {
     #app { display:block; height:auto; }
@@ -69,6 +85,10 @@
     main { grid-template-columns: 1fr; }
     #list { max-height:48vh; border-right:0; border-bottom:1px solid var(--line); }
     #detail { padding:20px 16px 90px; }
+    #ask { padding:10px 12px 12px; }
+    .askRow { flex-direction:column; }
+    #askGo { padding:12px; }
+    #answer { max-height:none; padding:12px 14px; }
     select, textarea { font-size:16px; }
     #detail button { font-size:15px; }
   }
@@ -109,26 +129,45 @@
 <div id="app" hidden>
   <header>
     <h1>AIChat</h1>
-    <input id="q" type="search" placeholder="Type what you remember, in your own words">
+    <input id="q" type="search" placeholder="Find a lesson: type what you remember">
     <select id="course"></select>
     <select id="section"></select>
     <label class="chk"><input type="checkbox" id="todo"> Not finished only</label>
     <button id="export" title="Your checkmarks and notes save by themselves in this browser. This button also saves a spare copy to a file.">Back up my notes</button>
     <button id="signout" title="Signs you out on this device and removes the downloaded library from it. Your checkmarks and notes stay.">Sign out</button>
   </header>
+  <section id="ask">
+    <form id="askForm">
+      <label for="askBox">Ask AIChat</label>
+      <div class="askRow">
+        <textarea id="askBox" rows="2" placeholder="Ask in your own words. For example: How do I audit a project before I organize it?"></textarea>
+        <button id="askGo" type="submit">Ask</button>
+      </div>
+    </form>
+    <div id="answer" hidden>
+      <p id="askStatus" role="status" aria-live="polite"></p>
+      <div id="answerDoc" class="doc"></div>
+      <div id="answerSrc"></div>
+      <div id="answerBar" hidden>
+        <button type="button" id="askCopy">Copy the answer</button>
+        <button type="button" id="askNew">Ask something new</button>
+      </div>
+    </div>
+  </section>
   <main>
     <div id="list"><div id="count"></div><div id="rows"></div></div>
     <div id="detail"><div class="empty">Pick something on the left, or type in the search box.</div></div>
   </main>
-  <button id="toTop" type="button" hidden>Back to the list</button>
+  <button id="toTop" type="button" hidden>Back to the top</button>
 </div>
 
 <script>
 /* ---------- Where the library lives ----------
    The address and key below are the public ones for the sign-in service.
    They open nothing by themselves. The library only downloads after sign-in. */
-const CFG = { url: "https://edlncquruxqklkwaghsp.supabase.co", key: "sb_publishable_AnfGyoOKt4TYpTRUI5OADg_HF7KVxZO", bucket: "library" };
-if (["localhost", "127.0.0.1"].includes(location.hostname)) { CFG.url = location.origin; CFG.key = "local-test"; } // testing on this computer only
+const CFG = { url: "https://edlncquruxqklkwaghsp.supabase.co", key: "sb_publishable_AnfGyoOKt4TYpTRUI5OADg_HF7KVxZO", bucket: "library",
+  ask: "https://aichat-ask.rosiezilinskas.workers.dev" };   // the answering service, on Rosie's Cloudflare account
+if (["localhost", "127.0.0.1"].includes(location.hostname)) { CFG.url = location.origin; CFG.key = "local-test"; CFG.ask = "http://127.0.0.1:8787"; } // testing on this computer only
 
 const HERE = location.origin + location.pathname;
 const SKEY = "rosie-library-session-v1";
@@ -403,6 +442,90 @@ function rankItems(items, raw) {
 }
 const findRe = (F, flags) => new RegExp("(" + F.phrases.map(escRe).concat(F.words.map(w => wordRe(w, "\\w*"))).join("|") + ")", flags);
 
+/* ---------- Asking ----------
+   Ask a question and AIChat writes an answer from your lessons.
+   The lessons are found here, on your device. Only your question and the passages that deal with it
+   go to the answering service on your own Cloudflare account, which writes the answer. */
+const KINDS = { page: "course page", skill: "skill from the course", prompt: "prompt from the course", lesson: "lesson", notes: "notes", file: "downloaded file" };
+// A lesson's text without the owner's notice at the top and without picture links, which carry no words.
+function plainLesson(x) {
+  let t = x || "";
+  const m = /^(?:>[^\n]*\n)+\s*(?:---\s*\n)?\s*/.exec(t);
+  if (m && m[0].includes("CONFIDENTIAL")) t = t.slice(m[0].length);
+  return t.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+// Every lesson that has words in it, as a numbered list of titles. The answering service reads the list to choose lessons by meaning.
+const hasWords = i => !!(i.x && i.x.trim().length > 200);   // a downloaded file has a name but no words
+function catalogOf(items) {
+  const list = items.filter(hasWords).sort((a, b) => a.c.localeCompare(b.c) || a.s.localeCompare(b.s, undefined, { numeric: true }) || a.o - b.o);
+  const lines = []; let head = "";
+  list.forEach((i, n) => {
+    const h = i.c.replace(/\s*\(.*\)$/, "") + " > " + i.s.replace(/^\d+ /, "");
+    if (h !== head) { head = h; lines.push("", "## " + h); }
+    lines.push((n + 1) + ". " + i.t);
+  });
+  return { list, text: lines.join("\n").trim() };
+}
+// The lessons to answer from: first the ones chosen by title, then the best ones the word searches found.
+function pickLessons(items, searches, most, chosen) {
+  const pool = items.filter(hasWords);
+  const score = new Map(), words = [];
+  searches.forEach(s => {
+    const r = rankItems(pool, s.q); if (!r.list) return;
+    r.words.forEach(w => { if (!words.includes(w)) words.push(w); });
+    r.list.slice(0, 6).forEach((it, place) => score.set(it.id, (score.get(it.id) || 0) + (s.weight || 1) / (place + 2)));
+  });
+  const picked = [...new Set((chosen || []).filter(hasWords))].slice(0, 6);
+  const byWords = pool.filter(i => score.has(i.id)).sort((a, b) => score.get(b.id) - score.get(a.id) || a.t.localeCompare(b.t));
+  for (const it of byWords) { if (picked.length >= most) break; if (!picked.includes(it)) picked.push(it); }
+  const use = words.slice(0, 28), idf = {};
+  use.forEach(w => { const re = new RegExp(wordRe(w)); let d = 0; for (const i of pool) if (re.test(i.lx)) d++; idf[w] = Math.log(1 + pool.length / (1 + d)); });
+  return { picked, words: use, idf };
+}
+// The stretches of a long lesson that deal with the question, in reading order.
+function bestParts(text, words, idf, budget) {
+  if (text.length <= budget + 600) return [[0, text.length]];
+  const low = text.toLowerCase(), marks = [];
+  for (const w of words) { const re = new RegExp(wordRe(w), "g"); let m, n = 0; while (n < 400 && (m = re.exec(low))) { marks.push([m.index, idf[w] || 1, w]); n++; } }
+  if (!marks.length) return [[0, Math.min(text.length, budget)]];
+  marks.sort((a, b) => a[0] - b[0]);
+  const size = 1800, step = 450, wins = [];
+  for (let a = 0; a < Math.max(1, text.length - size / 2); a += step) {
+    const b = a + size, seen = {}; let sc = 0, kinds = 0;
+    for (const [pos, wt, w] of marks) { if (pos < a) continue; if (pos >= b) break; seen[w] = (seen[w] || 0) + 1; if (seen[w] === 1) kinds++; if (seen[w] <= 3) sc += wt / seen[w]; }
+    if (kinds) wins.push([sc * (1 + 0.5 * (kinds - 1)), a, b]);   // several different words in one place beat one word repeated
+  }
+  wins.sort((x, y) => y[0] - x[0] || x[1] - y[1]);
+  const chosen = []; let used = 0;
+  for (const [, a, b] of wins) {
+    if (used + size > budget && chosen.length) break;
+    if (chosen.some(([ca, cb]) => a < cb && b > ca)) continue;
+    chosen.push([a, b]); used += size;
+  }
+  const spans = [];
+  for (const [a, b] of chosen.sort((x, y) => x[0] - y[0])) {
+    let a2 = a > 0 ? text.lastIndexOf("\n", a - 1) + 1 : 0; if (a - a2 > 400) a2 = a;
+    let b2 = text.indexOf("\n", b); if (b2 < 0 || b2 - b > 400) b2 = Math.min(text.length, b);
+    if (spans.length && a2 <= spans[spans.length - 1][1] + 200) spans[spans.length - 1][1] = Math.max(spans[spans.length - 1][1], b2);
+    else spans.push([a2, b2]);
+  }
+  return spans;
+}
+// What goes to the answering service: each chosen lesson with a header line and its passages.
+function lessonPack(items, searches, chosen) {
+  const { picked, words, idf } = pickLessons(items, searches, 8, chosen);
+  let total = 0; const blocks = [], used = [];
+  picked.forEach((it, n) => {
+    const text = plainLesson(it.x), spans = bestParts(text, words, idf, n < 3 ? 5400 : 3000);
+    const body = spans.map(([a, b]) => text.slice(a, b).trim()).join("\n[...]\n");
+    const block = "[" + (n + 1) + "] " + it.t + "\nCourse and section: " + it.c + " > " + it.s.replace(/^\d+ /, "") + "\nKind: " + (KINDS[it.k] || "lesson") +
+      (spans.length > 1 || spans[0][1] - spans[0][0] < text.length ? "\n(Parts of a longer lesson.)" : "") + "\n\n" + body;
+    if (total + block.length > 62000) return;
+    total += block.length; blocks.push(block); used.push(it);
+  });
+  return { text: blocks.join("\n\n=====\n\n"), used, words };
+}
+
 /* ---------- The library itself ---------- */
 let started = false;
 function startApp(items) {
@@ -472,7 +595,7 @@ function startApp(items) {
 
   function md(text) {
     const out = []; let inCode = false, code = [], list = null;
-    const inline = s => esc(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>")
+    const inline = s => esc(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s.,;:!?)]|$)/g, "$1<i>$2</i>").replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => "<a href='" + u.replace(/'/g, "%27") + "' target='_blank' rel='noopener'>" + t + "</a>")
       .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (m, p, u) => p + "<a href='" + u + "' target='_blank' rel='noopener'>" + u + "</a>");
     const closeList = () => { if (list) { out.push("</" + list + ">"); list = null; } };
@@ -510,14 +633,84 @@ function startApp(items) {
     render();
     if (narrow() && jump !== false) { $("detail").scrollIntoView({ block: "start" }); syncTop(); }
   }
-  // On a phone the lesson opens under the list. This button takes you back up to the list.
+  // On a phone the lesson opens under the list. This button takes you back up to the ask box and the list.
   function syncTop() { $("toTop").hidden = !(narrow() && window.scrollY > 250); }
   window.addEventListener("scroll", syncTop, { passive: true });
 
   document.addEventListener("click", e => {
     const row = e.target.closest(".row"); if (row) show(row.dataset.id);
+    const src = e.target.closest(".src"); if (src) { if (!$("q").value.trim()) found = lastFind; show(src.dataset.id); }
     if (e.target.classList.contains("copy")) { const pre = e.target.parentElement; navigator.clipboard.writeText(pre.innerText.replace(/^Copy\n?/, "")); e.target.textContent = "Copied"; setTimeout(() => e.target.textContent = "Copy", 1200); }
   });
+  /* Ask AIChat: plan the search, find the lessons on this device, then have the answer written from them. */
+  const catalog = catalogOf(items);
+  let talk = [], asking = null, lastAnswer = "", lastFind = null;
+  const askSay = (text, bad) => { const el = $("askStatus"); el.textContent = text || ""; el.className = bad ? "bad" : ""; };
+  // Plain hyphens and quotes, and no long dashes, whatever the writer used.
+  const tidy = t => t.replace(/[\u2010\u2011]/g, "-").replace(/(\d)\s*[\u2013\u2014]\s*(\d)/g, "$1-$2").replace(/\s*[\u2013\u2014]\s*/g, ", ")
+    .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u00a0\u202f]/g, " ");
+  const usedUp = e => /neuron|allocation|daily free|quota|capacity/i.test((e && e.detail) || "");
+  function askPlain(e) {
+    if (e instanceof TypeError) return "No connection. Check your internet and ask again.";
+    if (e.signedOut || e.code === "signin") return "Your sign-in ran out. Press Sign out, sign in again, then ask again.";
+    if (usedUp(e)) return "Today's free AI allowance on your Cloudflare account is used up. It refills once a day, in the evening. Finding and reading lessons still works.";
+    if (e.code === "too_long") return "That question is too long. Ask it in a few sentences.";
+    return "The answer did not come through. Ask again in a moment.";
+  }
+  async function askService(path, body, signal) {
+    const send = async () => fetch(CFG.ask + path, { method: "POST", signal, headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await token()) }, body: JSON.stringify(body) });
+    let res = await send();
+    if (res.status === 401 && session) { session.expires_at = 0; res = await send(); }   // the sign-in may only be stale: renew it once
+    if (!res.ok) {
+      let j = null; try { j = await res.json(); } catch (e) {}
+      const err = new Error((j && j.error) || ("Error " + res.status)); err.status = res.status; err.code = j && j.error; err.detail = j && j.detail; throw err;
+    }
+    return res;
+  }
+  async function ask(question) {
+    if (asking) asking.abort();
+    const ctl = asking = new AbortController();
+    $("answer").hidden = false; $("answerDoc").innerHTML = ""; $("answerSrc").innerHTML = ""; $("answerBar").hidden = true; $("askGo").disabled = true;
+    try {
+      askSay("Reading your question…");
+      let plan = { searches: [], lessons: [], lookup: false };
+      try { plan = await (await askService("/plan", { question, history: talk, catalog: catalog.text }, ctl.signal)).json(); }
+      catch (e) { if (e.name === "AbortError" || e instanceof TypeError || e.signedOut || e.code === "signin" || usedUp(e)) throw e; }   // if only this step fails, search with her own words
+      askSay("Looking through your lessons…");
+      const chosen = (plan.lessons || []).map(n => catalog.list[n - 1]).filter(Boolean);
+      const pack = lessonPack(items, (plan.searches || []).map(q => ({ q })).concat([{ q: question, weight: 0.5 }]), chosen);
+      if (!pack.used.length) { askSay(""); $("answerDoc").innerHTML = "<p>Nothing in your library matches that. Say it another way, or use the Find a lesson box.</p>"; return; }
+      askSay("Writing your answer from " + pack.used.length + " lessons…");
+      const res = await askService("/answer", { question, history: talk, lookup: plan.lookup === true, lessons: pack.text }, ctl.signal);
+      const reader = res.body.getReader(), dec = new TextDecoder(); let text = "", shown = 0;
+      for (;;) {
+        const { done, value } = await reader.read(); if (done) break;
+        text += dec.decode(value, { stream: true });
+        if (Date.now() - shown > 250) { $("answerDoc").innerHTML = md(tidy(text)); shown = Date.now(); }
+      }
+      text = tidy(text + dec.decode()).trim();
+      if (!text) throw new Error("empty");
+      $("answerDoc").innerHTML = md(text); lastAnswer = text; lastFind = { words: pack.words, phrases: [] };
+      talk = talk.concat([{ q: question, a: text }]).slice(-2);
+      // The lessons it was given. The ones the answer names come first.
+      const low = text.toLowerCase(), named = it => { const part = it.t.split(/[|:]/).map(x => x.trim()).sort((a, b) => b.length - a.length)[0].toLowerCase(); return part.length >= 10 && low.includes(part); };
+      const row = it => "<button type='button' class='src' data-id='" + it.id + "'>" + esc(it.t) + "<small>" + esc(it.c) + " · " + esc(it.s.replace(/^\d+ /, "")) + "</small></button>";
+      const cited = pack.used.filter(named), rest = pack.used.filter(it => !named(it));
+      $("answerSrc").innerHTML = (cited.length ? "<h3>Lessons this answer names. Tap one to read it.</h3>" + cited.map(row).join("") : "") +
+        (rest.length ? "<h3>" + (cited.length ? "Other lessons it read" : "Lessons it read. Tap one to read it.") + "</h3>" + rest.map(row).join("") : "");
+      askSay(""); $("answerBar").hidden = false;
+      $("askBox").value = ""; $("askBox").placeholder = "Ask a follow-up, or ask something new";
+    } catch (e) {
+      if (e.name === "AbortError") return;
+      askSay(askPlain(e), true);
+    } finally { if (asking === ctl) { asking = null; $("askGo").disabled = false; } }
+  }
+  $("askForm").onsubmit = ev => { ev.preventDefault(); const q = $("askBox").value.trim(); if (!q) { $("askBox").focus(); return; } ask(q); };
+  // With a keyboard, Enter sends and Shift+Enter makes a new line. On a phone, Enter makes a new line and the Ask button sends.
+  $("askBox").onkeydown = ev => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && window.matchMedia("(pointer: fine)").matches) { ev.preventDefault(); $("askForm").requestSubmit(); } };
+  $("askCopy").onclick = () => { navigator.clipboard.writeText(lastAnswer); $("askCopy").textContent = "Copied"; setTimeout(() => $("askCopy").textContent = "Copy the answer", 1200); };
+  $("askNew").onclick = () => { if (asking) asking.abort(); talk = []; lastAnswer = ""; $("answer").hidden = true; $("askBox").value = ""; $("askBox").placeholder = "Ask in your own words. For example: How do I audit a project before I organize it?"; $("askBox").focus(); };
+
   let timer; $("q").oninput = () => { clearTimeout(timer); timer = setTimeout(render, 220); };
   $("course").onchange = () => { fillSections(); render(); }; $("section").onchange = render; $("todo").onchange = render;
   $("export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(marks, null, 2)], {type: "application/json"})); a.download = "my-library-marks.json"; a.click(); };
