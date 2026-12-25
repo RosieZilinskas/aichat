@@ -56,6 +56,8 @@
   .doc pre button { position:absolute; top:6px; right:6px; font-size:12px; padding:4px 8px; }
   .doc blockquote { border-left:3px solid var(--line); margin:10px 0; padding:2px 14px; color:var(--soft); }
   .doc a { word-break:break-word; }
+  .doc hr { border:0; border-top:1px solid var(--line); margin:16px 0; }
+  .doc table { border-collapse:collapse; } .doc td, .doc th { border:1px solid var(--line); padding:4px 8px; }
   .empty { color:var(--soft); padding:40px; }
 
   /* Ask AIChat */
@@ -604,6 +606,7 @@ function startApp(items) {
       if (inCode) { code.push(line); continue; }
       let m;
       if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { closeList(); const n = Math.min(4, m[1].length + 1); out.push("<h" + n + ">" + inline(m[2]) + "</h" + n + ">"); }
+      else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { closeList(); out.push("<hr>"); }
       else if ((m = line.match(/^\s*[-*]\s+(.*)$/))) { if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; } out.push("<li>" + inline(m[1]) + "</li>"); }
       else if ((m = line.match(/^\s*\d+\.\s+(.*)$/))) { if (list !== "ol") { closeList(); out.push("<ol>"); list = "ol"; } out.push("<li>" + inline(m[1]) + "</li>"); }
       else if ((m = line.match(/^>\s?(.*)$/))) { closeList(); out.push("<blockquote>" + inline(m[1]) + "</blockquote>"); }
