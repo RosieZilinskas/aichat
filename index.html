@@ -17,6 +17,7 @@
   .box .lead { color:var(--soft); margin:0 0 18px; font-size:15px; line-height:1.45; }
   .box label { display:block; font-size:14px; font-weight:600; margin-bottom:14px; }
   .box input { display:block; width:100%; margin-top:6px; padding:12px; font-size:16px; border:1px solid var(--line); border-radius:8px; }
+  .box textarea { display:block; width:100%; min-height:110px; margin-top:6px; padding:12px; font:inherit; font-size:16px; font-weight:400; border:1px solid var(--line); border-radius:8px; word-break:break-all; }
   .box .primary { width:100%; padding:13px; font-size:16px; font-weight:600; color:#fff; background:var(--accent); border-color:var(--accent); }
   .box .primary:disabled { opacity:.6; cursor:default; }
   .box .msg { min-height:22px; margin:14px 0 4px; font-size:15px; line-height:1.45; }
@@ -85,11 +86,15 @@
     <label id="passWrap"><span id="passLabel">Password</span>
       <input id="password" type="password" autocomplete="current-password">
     </label>
+    <label id="pasteWrap" hidden>The link from the email
+      <textarea id="pasteBox" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste it here"></textarea>
+    </label>
     <button id="go" class="primary" type="submit">Sign in</button>
     <p id="msg" class="msg" role="status" aria-live="polite"></p>
     <div class="links">
       <button type="button" class="link" id="toCreate">First time here? Create my password</button>
       <button type="button" class="link" id="toForgot">I forgot my password</button>
+      <button type="button" class="link" id="toPaste">My email link opened a page that will not load</button>
       <button type="button" class="link" id="toSignin">Back to sign in</button>
     </div>
   </form>
@@ -218,8 +223,29 @@ const MODES = {
   signin:  { lead: "Sign in to open your library.", go: "Sign in", email: true, pass: true, passLabel: "Password", ac: "current-password" },
   create:  { lead: "First time here. Type your email and choose a password of at least 8 characters.", go: "Create my login", email: true, pass: true, passLabel: "Choose a password", ac: "new-password" },
   forgot:  { lead: "Type your email. You will get a link to choose a new password.", go: "Email me the link", email: true, pass: false },
-  newpass: { lead: "Choose your new password. Use at least 8 characters.", go: "Save my new password", email: false, pass: true, passLabel: "New password", ac: "new-password" }
+  newpass: { lead: "Choose your new password. Use at least 8 characters.", go: "Save my new password", email: false, pass: true, passLabel: "New password", ac: "new-password" },
+  paste:   { lead: "Go back to the email. Press and hold the link in it (on a computer, right-click it) and choose Copy Link. Then paste it below. If the link already opened a page that will not load, copy that page's address from the top of the browser and paste that instead.", go: "Use this link", email: false, pass: false, paste: true }
 };
+const BLANK_PAGE_TIP = " If the link opens a page that will not load, come back here and choose \"My email link opened a page that will not load.\"";
+
+// Reads a link pasted from the email (or the address of the page it opened) without leaving this page.
+function readLink(text) {
+  let t = (text || "").trim().replace(/\s+/g, "");
+  if (!t) return null;
+  // Some mail apps wrap links inside their own. Unwrap one layer when the real link is tucked inside.
+  try {
+    const w = new URL(t), inner = w.searchParams.get("q") || w.searchParams.get("url") || w.searchParams.get("u");
+    if (inner && /^https?:/i.test(inner) && !/\/auth\/v1\/verify/.test(w.pathname)) t = inner;
+  } catch (e) {}
+  const cut = t.indexOf("#"), frag = cut >= 0 ? new URLSearchParams(t.slice(cut + 1)) : null;
+  if (frag && frag.get("access_token") && frag.get("refresh_token")) {
+    return { type: frag.get("type") || "", session: { access_token: frag.get("access_token"), refresh_token: frag.get("refresh_token"), expires_at: Number(frag.get("expires_at")) || Math.floor(Date.now() / 1000) + (Number(frag.get("expires_in")) || 3600) } };
+  }
+  let u = null; try { u = new URL(t); } catch (e) { return null; }
+  const token = u.searchParams.get("token_hash") || u.searchParams.get("token");
+  if (!token) return null;
+  return { type: u.searchParams.get("type") || "recovery", token };
+}
 let mode = "signin";
 function say(text, kind) { const el = $("msg"); el.textContent = text || ""; el.className = "msg" + (kind ? " " + kind : ""); }
 function waitSay(text, canRetry) { $("waitMsg").textContent = text; $("retry").hidden = !canRetry; }
@@ -229,7 +255,9 @@ function setMode(m, text, kind) {
   $("emailWrap").hidden = !M.email; $("passWrap").hidden = !M.pass;
   if (M.pass) { $("passLabel").textContent = M.passLabel; $("password").autocomplete = M.ac; }
   $("password").value = "";
+  $("pasteWrap").hidden = !M.paste; $("pasteBox").value = "";
   $("toCreate").hidden = m !== "signin"; $("toForgot").hidden = m !== "signin"; $("toSignin").hidden = m === "signin" || m === "newpass";
+  $("toPaste").hidden = !(m === "signin" || m === "forgot");
   say(text, kind);
   $("wait").hidden = true; $("app").hidden = true; $("gate").hidden = false;
 }
@@ -237,7 +265,8 @@ function plain(e) {
   if (e instanceof TypeError) return "No connection. Check your internet and try again.";
   const t = ((e.code || "") + " " + (e.message || "")).toLowerCase();
   if (e.status === 429 || t.includes("rate limit")) return "Too many tries. Wait a minute and try again.";
-  if (t.includes("invalid_credentials") || t.includes("invalid login")) return "That email or password did not match.";
+  if (t.includes("otp_expired") || t.includes("invalid or has expired") || t.includes("otp_disabled")) return "That link was already used or is too old. If it opened a page that will not load, copy that page's address and paste that instead. Or go back and ask for a new email.";
+  if (t.includes("invalid_credentials") || t.includes("invalid login")) return "That email or password did not match. If you have not chosen a password yet, go to \"I forgot my password\" below.";
   if (t.includes("not confirmed")) return "Your email is not confirmed yet. Open the email with the subject \"Confirm Your Signup\" and click the link in it first.";
   if (t.includes("weak_password") || t.includes("password should")) return "That password is too short or too simple. Use at least 8 characters.";
   if (t.includes("already registered") || t.includes("user_already_exists")) return "That email already has a login. Go back and sign in.";
@@ -248,6 +277,7 @@ function plain(e) {
 $("toCreate").onclick = () => setMode("create");
 $("toForgot").onclick = () => setMode("forgot");
 $("toSignin").onclick = () => setMode("signin");
+$("toPaste").onclick = () => setMode("paste");
 $("retry").onclick = () => openLibrary();
 $("gateForm").onsubmit = async ev => {
   ev.preventDefault();
@@ -255,8 +285,17 @@ $("gateForm").onsubmit = async ev => {
   if (MODES[was].email && !email) return say("Type your email first.", "bad");
   if (was === "signin" && !password) return say("Type your password first.", "bad");
   if ((was === "create" || was === "newpass") && password.length < 8) return say("Use at least 8 characters.", "bad");
+  const link = was === "paste" ? readLink($("pasteBox").value) : null;
+  if (was === "paste" && !$("pasteBox").value.trim()) return say("Paste the link first.", "bad");
+  if (was === "paste" && !link) return say("That does not look like the link from the email. Copy the whole link and paste it again.", "bad");
   $("go").disabled = true; say("One moment…");
   try {
+    if (was === "paste") {
+      if (link.session) keep(link.session);
+      else keep(toSession(await call("/auth/v1/verify", { method: "POST", body: { type: link.type, token_hash: link.token } })));
+      if (link.type === "recovery") return setMode("newpass");
+      return openLibrary();
+    }
     if (was === "signin") {
       keep(toSession(await call("/auth/v1/token?grant_type=password", { method: "POST", body: { email, password } })));
       return openLibrary();
@@ -264,14 +303,20 @@ $("gateForm").onsubmit = async ev => {
     if (was === "create") {
       const d = await call("/auth/v1/signup?redirect_to=" + encodeURIComponent(HERE), { method: "POST", body: { email, password } });
       if (d && d.access_token) { keep(toSession(d)); return openLibrary(); }
-      return setMode("signin", "Check your email. Open the message with the subject \"Confirm Your Signup\" and click the link in it. It brings you back here.", "good");
+      return setMode("signin", "Check your email. Open the message with the subject \"Confirm Your Signup\" and click the link in it." + BLANK_PAGE_TIP, "good");
     }
     if (was === "forgot") {
       await call("/auth/v1/recover?redirect_to=" + encodeURIComponent(HERE), { method: "POST", body: { email } });
-      return setMode("signin", "Check your email for a link to choose a new password.", "good");
+      return setMode("signin", "Check your email for a link to choose a new password. Use the newest email." + BLANK_PAGE_TIP, "good");
     }
     if (was === "newpass") {
-      await call("/auth/v1/user", { method: "PUT", auth: true, body: { password } });
+      try { await call("/auth/v1/user", { method: "PUT", auth: true, body: { password } }); }
+      catch (e) {
+        // The sign-in that came with the link may only be stale. Renew it once and try again.
+        if (!(e.status === 401 || e.status === 403) || !session) throw e;
+        session.expires_at = 0;
+        await call("/auth/v1/user", { method: "PUT", auth: true, body: { password } });
+      }
       return openLibrary();
     }
   } catch (e) {
@@ -392,6 +437,7 @@ function startApp(items) {
       if (hash.get("type") === "recovery") return setMode("newpass");
       return openLibrary();
     }
+    if (session && session.refresh_token) return openLibrary();   // already signed in on this device: an old link changes nothing
     return setMode("signin", "That link did not work or is too old. Ask for a new one below.", "bad");
   }
   if (session && session.refresh_token) return openLibrary();
