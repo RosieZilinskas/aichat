@@ -109,7 +109,7 @@
 <div id="app" hidden>
   <header>
     <h1>AIChat</h1>
-    <input id="q" type="search" placeholder="Search every lesson, page, snippet and transcript">
+    <input id="q" type="search" placeholder="Type what you remember, in your own words">
     <select id="course"></select>
     <select id="section"></select>
     <label class="chk"><input type="checkbox" id="todo"> Not finished only</label>
@@ -338,6 +338,71 @@ async function openLibrary() {
   startApp((lib && lib.items) || []);
 }
 
+/* ---------- Finding things ----------
+   Type what you remember, in your own words. Each word is looked for on its own,
+   rare words count for more, and a word in a title counts for most.
+   Put "quotes" around words to find that exact phrase. */
+const SMALL_WORDS = new Set(("a about am an and any are as at be been being but by can could did do does for from get had has have help how i if im in into is it its " +
+  "go just like make me my need of on or our out please should so some than that the their them then there these this to too try trying up use using versus vs want was we were what when where which who why will with would you your").split(" "));
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function stemWord(w) {
+  let s = w;
+  if (s.length > 5 && s.endsWith("ing")) s = s.slice(0, -3);
+  else if (s.length > 4 && s.endsWith("ed")) s = s.slice(0, -2);
+  else if (s.length > 3 && s.endsWith("s") && !s.endsWith("ss")) s = s.slice(0, -1);
+  if (s.length > 4 && s.endsWith("e")) s = s.slice(0, -1);
+  return s;
+}
+function parseQuery(raw) {
+  const phrases = [];
+  const rest = (raw || "").toLowerCase().replace(/["“]([^"”]+)["”]/g, (m, p) => { if (p.trim()) phrases.push(p.trim()); return " "; });
+  const all = rest.split(/[^a-z0-9]+/).filter(w => w.length > 1);
+  let words = all.filter(w => !SMALL_WORDS.has(w));
+  if (!words.length && !phrases.length) words = all;   // a search made only of small words still searches
+  return { phrases, words: [...new Set(words.map(stemWord))], whole: (raw || "").trim().toLowerCase() };
+}
+// A word matches at the start of a word in the text, so "audit" also finds audits, auditor and auditing.
+const wordRe = (w, tail) => "\\b" + escRe(w) + (w.length <= 3 ? "\\b" : (tail || ""));
+function rankItems(items, raw) {
+  const Q = parseQuery(raw);
+  if (!Q.words.length && !Q.phrases.length) return { list: null, words: [], phrases: [] };
+  const res = Q.words.map(w => new RegExp(wordRe(w), "g")), df = Q.words.map(() => 0), rows = [];
+  for (const it of items) {
+    if (Q.phrases.some(p => !it.lx.includes(p))) continue;
+    const h = []; let matched = 0;
+    for (let k = 0; k < res.length; k++) {
+      const re = res[k]; re.lastIndex = 0; let c = 0, first = -1, m;
+      while (c < 6 && (m = re.exec(it.lx))) { if (first < 0) first = m.index; c++; }
+      h.push({ c, first }); if (c) { matched++; df[k]++; }
+    }
+    rows.push({ it, h, matched });
+  }
+  const need = Q.words.length <= 2 ? Q.words.length : Math.ceil(Q.words.length * 0.6);
+  const idf = df.map(d => Math.log(1 + items.length / (1 + d)));
+  const list = [];
+  for (const r of rows) {
+    if (r.matched < need) continue;
+    const it = r.it, tlen = it.t.length, tag = (it.c + " " + it.s).toLowerCase();
+    let score = 0, inTitle = 0, lo = Infinity, hi = -1;
+    r.h.forEach((x, k) => {
+      if (!x.c) return;
+      const t = x.first < tlen; if (t) inTitle++;
+      score += idf[k] * (1 + Math.min(x.c, 5) * 0.15 + (t ? 2.5 : 0) + (tag.includes(Q.words[k]) ? 0.4 : 0));
+      lo = Math.min(lo, x.first); hi = Math.max(hi, x.first);
+    });
+    if (r.matched > 1 && hi - lo < 300) score += 1.5;                                  // the words sit close together
+    if (Q.words.length && inTitle === Q.words.length) score += 3;                     // every word is in the title
+    if (Q.words.length > 1 && Q.whole.length > 3 && it.lx.includes(Q.whole)) score += 4; // the exact words, in order
+    for (const p of Q.phrases) score += 3 + (it.lx.indexOf(p) < tlen ? 4 : 0);
+    score *= 1 / (1 + 0.35 * Math.log10(1 + (it.w || 0) / 1500));                     // a very long transcript does not win just by being long
+    list.push({ it, score });
+  }
+  list.sort((a, b) => b.score - a.score || a.it.t.localeCompare(b.it.t));
+  const byRarity = Q.words.map((w, k) => ({ w, v: idf[k] })).sort((a, b) => b.v - a.v).map(x => x.w);
+  return { list: list.map(x => x.it), words: byRarity, phrases: Q.phrases };
+}
+const findRe = (F, flags) => new RegExp("(" + F.phrases.map(escRe).concat(F.words.map(w => wordRe(w, "\\w*"))).join("|") + ")", flags);
+
 /* ---------- The library itself ---------- */
 let started = false;
 function startApp(items) {
@@ -354,21 +419,55 @@ function startApp(items) {
   function fillSections() { const c = $("course").value; fillSelect($("section"), [...new Set(items.filter(i => !c || i.c === c).map(i => i.s))].sort((a,b)=>a.localeCompare(b, undefined, {numeric:true})), "All sections"); }
   fillSections();
 
-  function snippet(i, q) { if (!q) return ""; const at = i.lx.indexOf(q); if (at < 0) return ""; const src = i.t + "\n" + i.x; const a = Math.max(0, at - 70), b = Math.min(src.length, at + q.length + 110);
-    return (a ? "…" : "") + esc(src.slice(a, at)) + "<mark>" + esc(src.slice(at, at + q.length)) + "</mark>" + esc(src.slice(at + q.length, b)).replace(/\n/g, " ") + "…"; }
+  // The few lines shown under a title: the place where the rarest word you typed is mentioned.
+  function snippet(i, F) {
+    const src = i.t + "\n" + i.x, tlen = i.t.length; let at = -1, len = 0;
+    for (const p of F.phrases) { const x = i.lx.indexOf(p); if (x >= 0) { at = x; len = p.length; break; } }
+    if (at < 0) for (const w of F.words) {
+      const re = new RegExp(wordRe(w, "\\w*"), "g"); re.lastIndex = Math.min(tlen + 1, i.lx.length);
+      let m = re.exec(i.lx); if (!m) { re.lastIndex = 0; m = re.exec(i.lx); }
+      if (m) { at = m.index; len = m[0].length; break; }
+    }
+    if (at < 0) return "";
+    const a = Math.max(0, at - 70), b = Math.min(src.length, at + len + 130);
+    const cut = src.slice(a, b).replace(/[*#`>|]+/g, "").replace(/\s+/g, " ").replace(findRe(F, "gi"), "\u0001$1\u0002");
+    return (a ? "…" : "") + esc(cut).replace(/\u0001/g, "<mark>").replace(/\u0002/g, "</mark>") + "…";
+  }
+  // Marks the words you searched for inside the open lesson, and hands back the first one.
+  function markDoc(F) {
+    const doc = $("detail").querySelector(".doc"); if (!doc) return null;
+    const re = findRe(F, "gi"), walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT), nodes = []; let n;
+    while ((n = walker.nextNode())) nodes.push(n);
+    let first = null, made = 0;
+    for (const node of nodes) {
+      if (made > 400) break;
+      const txt = node.nodeValue; re.lastIndex = 0; if (!re.test(txt)) continue; re.lastIndex = 0;
+      const frag = document.createDocumentFragment(); let last = 0, m;
+      while ((m = re.exec(txt))) {
+        if (!m[0]) { re.lastIndex++; continue; }
+        frag.append(txt.slice(last, m.index)); const mk = document.createElement("mark"); mk.textContent = m[0]; frag.append(mk);
+        if (!first) first = mk; last = m.index + m[0].length; made++;
+      }
+      frag.append(txt.slice(last)); node.parentNode.replaceChild(frag, node);
+    }
+    return first;
+  }
 
-  let current = null;
+  let current = null, found = null;
   function render() {
-    const q = $("q").value.trim().toLowerCase(), c = $("course").value, s = $("section").value, todo = $("todo").checked;
-    let res = items.filter(i => (!c || i.c === c) && (!s || i.s === s) && (!todo || (i.k !== "file" && !isDone(i))) && (!q || i.lx.includes(q)));
-    if (q) res.sort((a, b) => (b.t.toLowerCase().includes(q) - a.t.toLowerCase().includes(q)));
-    else res.sort((a, b) => a.c.localeCompare(b.c) || a.s.localeCompare(b.s, undefined, {numeric:true}) || a.o - b.o);
+    const raw = $("q").value.trim(), c = $("course").value, s = $("section").value, todo = $("todo").checked;
+    const pool = items.filter(i => (!c || i.c === c) && (!s || i.s === s) && (!todo || (i.k !== "file" && !isDone(i))));
+    const F = raw ? rankItems(pool, raw) : { list: null };
+    found = F.list ? F : null;
+    const res = F.list || pool.sort((a, b) => a.c.localeCompare(b.c) || a.s.localeCompare(b.s, undefined, {numeric:true}) || a.o - b.o);
     const finished = items.filter(i => i.k !== "file" && isDone(i)).length, total = items.filter(i => i.k !== "file").length;
-    $("count").textContent = res.length + " shown of " + items.length + " · " + finished + " of " + total + " lessons and pages finished · your checkmarks and notes save by themselves on this device";
+    $("count").textContent = found
+      ? (res.length ? res.length + " found, best match first" : "Nothing found. Try fewer words, or different ones.") + " · put \"quotes\" around words to find that exact phrase"
+      : res.length + " shown of " + items.length + " · " + finished + " of " + total + " lessons and pages finished · your checkmarks and notes save by themselves on this device";
     $("rows").innerHTML = res.slice(0, 400).map(i => "<div class='row" + (current === i.id ? " on" : "") + "' data-id='" + i.id + "'><div class='t'>" + esc(i.t) + "</div><div class='m'>" +
       (i.k === "file" ? "" : "<span class='tag " + (isDone(i) ? "done'>finished" : "todo'>not finished") + "</span>") +
       (marks[i.id] && marks[i.id].call ? "<span class='tag'>" + esc(marks[i.id].call) + "</span>" : "") + esc(i.c) + " · " + esc(i.s.replace(/^\d+ /, "")) + (i.v ? " · " + esc(i.v) : "") + "</div>" +
-      (q ? "<div class='sn'>" + snippet(i, q) + "</div>" : "") + "</div>").join("") + (res.length > 400 ? "<div class='empty'>Showing the first 400. Narrow the search to see the rest.</div>" : "");
+      (found ? "<div class='sn'>" + snippet(i, found) + "</div>" : "") + "</div>").join("") + (res.length > 400 ? "<div class='empty'>Showing the first 400. Narrow the search to see the rest.</div>" : "");
   }
 
   function md(text) {
@@ -402,6 +501,8 @@ function startApp(items) {
       "<textarea id='note' placeholder='My notes and actions for my departments'>" + esc(mk.note || "") + "</textarea>" +
       "<div class='doc'>" + (i.x ? md(i.x) : "<p class='empty'>This is a saved file. It opens from the copy of AIChat on your laptop.</p>") + "</div>";
     $("detail").scrollTop = 0;
+    const hit = found ? markDoc(found) : null;
+    if (hit) { const go = document.createElement("button"); go.id = "goHit"; go.textContent = "Go to where it is mentioned"; go.onclick = () => hit.scrollIntoView({ block: "center" }); $("detail").querySelector(".bar").append(go); }
     const set = (k, v) => { marks[id] = Object.assign({}, marks[id], {[k]: v}); saveMarks(); render(); };
     if ($("doneBtn")) $("doneBtn").onclick = () => { set("done", !isDone(i)); show(id, false); };
     $("call").onchange = e => set("call", e.target.value);
@@ -417,7 +518,7 @@ function startApp(items) {
     const row = e.target.closest(".row"); if (row) show(row.dataset.id);
     if (e.target.classList.contains("copy")) { const pre = e.target.parentElement; navigator.clipboard.writeText(pre.innerText.replace(/^Copy\n?/, "")); e.target.textContent = "Copied"; setTimeout(() => e.target.textContent = "Copy", 1200); }
   });
-  let timer; $("q").oninput = () => { clearTimeout(timer); timer = setTimeout(render, 150); };
+  let timer; $("q").oninput = () => { clearTimeout(timer); timer = setTimeout(render, 220); };
   $("course").onchange = () => { fillSections(); render(); }; $("section").onchange = render; $("todo").onchange = render;
   $("export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(marks, null, 2)], {type: "application/json"})); a.download = "my-library-marks.json"; a.click(); };
   $("signout").onclick = () => signOut(true);
